@@ -26,7 +26,7 @@ on:
     - cron:  '0 0 * * 0' # run weekly to refresh static Qt cache
 env:
   # official builds come from the jacktrip/jacktrip repo (not forks); they enable
-  # ASIO and the Virtual Studio first launch experience, and use Docker Build Cloud
+  # ASIO and the Virtual Studio first launch experience
   OFFICIAL_BUILD: ${{ github.repository == 'jacktrip/jacktrip' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
 jobs:
   build:
@@ -558,24 +558,11 @@ jobs:
             rm vst3sdk.$VST3SDK_DOWNLOAD_EXT
           fi
       - name: Set up QEMU dependency
-        if: matrix.build-system == 'docker' && env.OFFICIAL_BUILD != 'true'
+        if: matrix.build-system == 'docker'
         uses: docker/setup-qemu-action@v3
-      - name: Set up Docker Buildx (Local)
-        if: matrix.build-system == 'docker' && env.OFFICIAL_BUILD != 'true'
+      - name: Set up Docker Buildx
+        if: matrix.build-system == 'docker'
         uses: docker/setup-buildx-action@v3
-      - name: Log in to Docker Hub
-        if: matrix.build-system == 'docker' && env.OFFICIAL_BUILD == 'true'
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-      - name: Set up Docker Buildx (Build Cloud)
-        if: matrix.build-system == 'docker' && env.OFFICIAL_BUILD == 'true'
-        uses: docker/setup-buildx-action@v3
-        with:
-          version: "lab:latest"
-          driver: cloud
-          endpoint: "jacktrip/test"
       - name: build JackTrip with QMake
         if: matrix.build-system == 'qmake'
         shell: bash
@@ -1310,11 +1297,20 @@ jobs:
           jq '.releases = '"$new_array" ${{ env.DOWNLOAD_PATH }}/app-releases/stable/${{ matrix.platform-name }}-manifests.json > tmpfile && mv tmpfile ${{ env.DOWNLOAD_PATH }}/app-releases/stable/${{ matrix.platform-name }}-manifests.json
 
           gcloud storage cp ${{ env.DOWNLOAD_PATH }}/app-releases/stable/${{ matrix.platform-name }}-manifests.json gs://files.jacktrip.org/app-releases/stable
-  deploy_container:
+  # each platform is built natively on its own runner and pushed by digest;
+  # deploy_container then combines them into one multi-platform image
+  build_container:
     needs: [build]
     if: github.repository == 'jacktrip/jacktrip' && (github.ref == 'refs/heads/dev' || (startsWith(github.ref, 'refs/tags/') && github.event_name == 'release'))
-    runs-on: ubuntu-latest
-    name: 'deploy container'
+    runs-on: ${{ matrix.runs-on }}
+    name: 'build container (${{ matrix.arch }})'
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runs-on: ubuntu-latest
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
     env:
       REGISTRY_IMAGE: jacktrip/jacktrip
       JACK_VERSION: 1.9.22-20260129
@@ -1329,12 +1325,6 @@ jobs:
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.REGISTRY_IMAGE }}
-          tags: |
-            type=edge,branch=dev
-            type=sha,branch=dev
-            type=match,pattern=v(\d+.\d+)..*,group=1
-            type=match,pattern=v(\d+.\d+.\d+).*,group=1,priority=950
-            type=match,pattern=v(\d+.\d+.\d+-.*),group=1,priority=1000
           labels: |
             org.opencontainers.image.title=JackTrip
             org.opencontainers.image.description=Run a JackTrip hub server in a container
@@ -1346,19 +1336,65 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
-        with:
-          version: "lab:latest"
-          driver: cloud
-          endpoint: "jacktrip/test"
-      - name: Build and push image
+      - name: Build and push image by digest
+        id: build
         uses: docker/build-push-action@v5
         with:
           context: .
-          platforms: linux/amd64,linux/arm64
+          platforms: linux/${{ matrix.arch }}
           build-args: |
             JACK_VERSION=${{ env.JACK_VERSION }}
-          tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          # For pull requests, export results to the build cache.
-          # Otherwise, push to a registry.
-          outputs: ${{ github.event_name == 'pull_request' && 'type=cacheonly' || 'type=registry,push=true' }}
+          outputs: type=image,name=${{ env.REGISTRY_IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - name: Export digest
+        run: |
+          mkdir -p $RUNNER_TEMP/digests
+          digest="${{ steps.build.outputs.digest }}"
+          touch "$RUNNER_TEMP/digests/${digest#sha256:}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: container-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  deploy_container:
+    needs: [build_container]
+    runs-on: ubuntu-latest
+    name: 'deploy container'
+    env:
+      REGISTRY_IMAGE: jacktrip/jacktrip
+    steps:
+      - uses: actions/checkout@v3
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: container-digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      -
+        name: Docker meta
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ env.REGISTRY_IMAGE }}
+          tags: |
+            type=edge,branch=dev
+            type=sha,branch=dev
+            type=match,pattern=v(\d+.\d+)..*,group=1
+            type=match,pattern=v(\d+.\d+.\d+).*,group=1,priority=950
+            type=match,pattern=v(\d+.\d+.\d+-.*),group=1,priority=1000
+      - name: Log in to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Create and push multi-platform image
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf "$REGISTRY_IMAGE@sha256:%s " *)
