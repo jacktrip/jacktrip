@@ -58,6 +58,9 @@ constexpr int AudioSocketNumChannels = 2;
 // assume max buffer size of 8192 samples
 constexpr int AudioSocketMaxSamplesPerBlock = 8192;
 
+// one extra slot, so that a ring holding a full block doesn't look empty
+constexpr int AudioSocketExtraSamplesSize = AudioSocketMaxSamplesPerBlock + 1;
+
 // allow up to 1024 frames
 constexpr int AudioSocketMaxQueueSize = 1024;
 

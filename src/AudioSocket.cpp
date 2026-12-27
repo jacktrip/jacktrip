@@ -141,7 +141,7 @@ FromAudioSocketPlugin::FromAudioSocketPlugin(AudioSocketQueueT& sendQueue,
                        + BytesPerSample);
     mExtraSamples = new float*[AudioSocketNumChannels];
     for (int i = 0; i < AudioSocketNumChannels; i++) {
-        mExtraSamples[i] = new float[AudioSocketMaxSamplesPerBlock];
+        mExtraSamples[i] = new float[AudioSocketExtraSamplesSize];
     }
 }
 
@@ -198,7 +198,7 @@ void FromAudioSocketPlugin::compute(int nframes, [[maybe_unused]] float** inputs
                 int chan = i < getNumOutputs() ? i : 0;  // mix to mono
                 outputs[chan][nextSample] += mExtraSamples[i][mNextExtraSample];
             }
-            if (++mNextExtraSample >= AudioSocketMaxSamplesPerBlock) {
+            if (++mNextExtraSample >= AudioSocketExtraSamplesSize) {
                 mNextExtraSample = 0;
             }
             ++nextSample;
@@ -222,7 +222,7 @@ void FromAudioSocketPlugin::compute(int nframes, [[maybe_unused]] float** inputs
             for (int i = 0; i < AudioSocketNumChannels; i++) {
                 mExtraSamples[i][mLastExtraSample] = *(framePtr++);
             }
-            if (++mLastExtraSample >= AudioSocketMaxSamplesPerBlock) {
+            if (++mLastExtraSample >= AudioSocketExtraSamplesSize) {
                 mLastExtraSample = 0;
             }
         }
@@ -487,7 +487,7 @@ bool AudioSocketWorker::readAudioHeader()
             }
             if (mSrcInDataPtr == nullptr) {
                 mSrcInDataPtr =
-                    new float[AudioSocketMaxSamplesPerBlock * BytesForFullSample];
+                    new float[AudioSocketMaxSamplesPerBlock * AudioSocketNumChannels];
             }
             mSrcData.data_in = mSrcInDataPtr;
             mSrcData.data_out =
