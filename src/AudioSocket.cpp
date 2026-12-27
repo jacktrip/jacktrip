@@ -543,6 +543,15 @@ bool AudioSocketWorker::receiveAudio()
             bytesToRead = mRecvBuffer.size() - BytesPerSample;
         if (bytesToRead % BytesForFullSample > 0)
             bytesToRead -= (bytesToRead % BytesForFullSample);
+#ifdef HAVE_LIBSAMPLERATE
+        if (mRemoteSampleRate != mLocalSampleRate) {
+            // leave room for the input frames kept from the previous conversion
+            const qint64 room = qMax(0, AudioSocketMaxSamplesPerBlock - mSrcInSamples)
+                                * BytesForFullSample;
+            if (bytesToRead > room)
+                bytesToRead = room;
+        }
+#endif
         int newSamples = bytesToRead / BytesForFullSample;
 
 #ifdef HAVE_LIBSAMPLERATE
