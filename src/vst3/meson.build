@@ -67,6 +67,7 @@ elif (host_machine.system() == 'windows')
 	vst_link_args += 'Secur32.lib'
 	vst_link_args += 'Winhttp.lib'
 	vst_link_args += 'Dnsapi.lib'
+	vst_link_args += 'runtimeobject.lib'
 	vst_link_args += 'Iphlpapi.lib'
 else
 	error('Unsupported platform: ' + host_machine.system())
