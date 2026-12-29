@@ -30,6 +30,7 @@ if host_machine.system() == 'windows'
 		link_args += 'Secur32.lib'
 		link_args += 'Winhttp.lib'
 		link_args += 'Dnsapi.lib'
+		link_args += 'runtimeobject.lib'
 		link_args += 'Iphlpapi.lib'
 	endif
 
